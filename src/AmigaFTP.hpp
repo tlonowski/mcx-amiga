@@ -40,10 +40,15 @@ struct FtpConfig {
 
 namespace ftp {
 
+void CloseSocketBase();
 bool ParseUri(const char* uri, FtpConfig& out);
 bool ListDirectory(const FtpConfig& cfg, Vec<FileEntry>& entries, char* errOut, size_t errSize);
-bool DownloadFile(const FtpConfig& cfg, const char* remoteName, const char* localPath, char* errOut, size_t errSize);
-bool UploadFile(const FtpConfig& cfg, const char* localPath, const char* remoteName, char* errOut, size_t errSize);
+using FtpProgressCallback = void (*)(const char* currentFile, uint32_t doneBytes, uint32_t totalBytes, void* userData);
+
+bool DownloadFile(const FtpConfig& cfg, const char* remoteName, const char* localPath, char* errOut, size_t errSize,
+                  uint32_t expectedSize = 0, FtpProgressCallback cb = nullptr, void* cbData = nullptr);
+bool UploadFile(const FtpConfig& cfg, const char* localPath, const char* remoteName, char* errOut, size_t errSize,
+                FtpProgressCallback cb = nullptr, void* cbData = nullptr);
 bool MakeDir(const FtpConfig& cfg, const char* dirName, char* errOut, size_t errSize);
 bool DeleteItem(const FtpConfig& cfg, const char* remoteName, bool isDir, char* errOut, size_t errSize);
 bool RenameItem(const FtpConfig& cfg, const char* oldName, const char* newName, char* errOut, size_t errSize);

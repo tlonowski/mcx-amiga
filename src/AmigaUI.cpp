@@ -124,7 +124,7 @@ static const struct NewMenu kWbNewMenus[] = {
     { NM_ITEM,  const_cast<STRPTR>("Compare Dirs"),       nullptr, 0, 0, nullptr },
     { NM_ITEM,  const_cast<STRPTR>("Disk Usage ncdu"),    nullptr, 0, 0, nullptr },
     { NM_ITEM,  const_cast<STRPTR>("Connect FTP"),        const_cast<STRPTR>("K"), 0, 0, nullptr },
-    { NM_ITEM,  const_cast<STRPTR>("Open AmigaShell"),    const_cast<STRPTR>("O"), 0, 0, nullptr },
+    { NM_ITEM,  const_cast<STRPTR>("Terminal Output"),    const_cast<STRPTR>("O"), 0, 0, nullptr },
     { NM_ITEM,  const_cast<STRPTR>("Directory Hotlist"),  const_cast<STRPTR>("D"), 0, 0, nullptr },
     { NM_ITEM,  const_cast<STRPTR>("Swap Panels"),        const_cast<STRPTR>("U"), 0, 0, nullptr },
     { NM_ITEM,  const_cast<STRPTR>("Target = Source"),    nullptr, 0, 0, nullptr },
@@ -1525,6 +1525,9 @@ void AmigaUI::RefreshPanel(AppState& app, int idx) {
             if (p.cursor >= static_cast<int>(p.entries.Size())) {
                 p.cursor = Max(0, static_cast<int>(p.entries.Size()) - 1);
             }
+            size_t count = p.entries.Size() > 0 ? p.entries.Size() - 1 : 0;
+            snprintf(app.statusMsg, sizeof(app.statusMsg), "FTP: %lu item(s)",
+                     static_cast<unsigned long>(count));
         }
         return;
     }
@@ -1711,11 +1714,11 @@ void AmigaUI::ActionHelp() {
         "F5       Copy to other panel   Insert   Select + Move Down",
         "F6       Move (Shift+F6 Ren)   + / -    Select / Deselect Mask",
         "F7       Make Directory        *        Invert Selection",
-        "F8/Del   Delete                Ctrl+D   Hotlist & Volumes",
-        "F9       Pull-down Menu        Ctrl+I   Info Panel",
-        "F10      Quit mcx              Ctrl+Q   QuickView Panel",
-        "Ctrl+U   Swap Panels           Ctrl+O   AmigaShell (NewShell)",
-        "Ctrl+R   Rescan Panels         Ctrl+F   Search Files & Content"
+        "F8/Del   Delete                A+D      Hotlist & Volumes",
+        "F9       Pull-down Menu        A+I      Info Panel",
+        "F10      Quit mcx              A+Q      QuickView Panel",
+        "A+U      Swap Panels           A+O      Terminal Output (S=Shell)",
+        "A+R      Rescan Panels         A+F      Search Files & Content"
     };
     for (int i = 0; i < 12; ++i) {
         DrawTextAt(bx + 2, by + 2 + i, lines[i], bw - 4, PEN_WHITE, PEN_POPUP);
@@ -1739,13 +1742,13 @@ void AmigaUI::ActionUserMenu(AppState& app) {
     static const char* const items[] = {
         "1. Rename item (Shift+F6)",
         "2. Multi-Rename selected ([N] [E] [C])",
-        "3. Search files & content (Ctrl+F)",
+        "3. Search files & content (A+F)",
         "4. Compare Directories (mark diffs)",
         "5. Compute CRC-32 Checksum",
         "6. Pack selected to .lha archive",
         "7. Protection attributes (HSPARWED)",
         "8. Calculate directory size (Space)",
-        "9. Connect to FTP server (Ctrl+K)",
+        "9. Connect to FTP server (A+K)",
         "0. Target = Source (sync inactive pane)",
         "A. Make Assign from current directory",
         "B. Edit S:Startup-Sequence",
@@ -1793,17 +1796,26 @@ void AmigaUI::ActionUserMenu(AppState& app) {
 void AmigaUI::ActionConnectFtp(AppState& app) {
     char uri[256] = "ftp://192.168.1.1/";
     PanelState& act = app.Active();
+    bool wasFtp = act.ftpActive;
     if (act.ftpActive) {
         SafeCopy(uri, sizeof(uri), act.path);
     }
-    if (!PromptInput("Connect FTP (Ctrl+K)", "URI (ftp://user:pass@host/path):", uri, sizeof(uri))) return;
+    if (!PromptInput("Connect FTP (A+K)", "URI (ftp://user:pass@host/path):", uri, sizeof(uri))) return;
 
     FtpConfig cfg;
     if (!ftp::ParseUri(uri, cfg)) {
         ShowMessage("FTP Error", "Invalid URI. Use ftp://user:pass@host/path");
         return;
     }
-    if (!act.ftpActive) {
+    char prevHost[128], prevUser[64], prevPass[64], prevPath[256], prevPanelPath[512];
+    uint16_t prevPort = act.ftpPort;
+    SafeCopy(prevHost, sizeof(prevHost), act.ftpHost);
+    SafeCopy(prevUser, sizeof(prevUser), act.ftpUser);
+    SafeCopy(prevPass, sizeof(prevPass), act.ftpPass);
+    SafeCopy(prevPath, sizeof(prevPath), act.ftpPath);
+    SafeCopy(prevPanelPath, sizeof(prevPanelPath), act.path);
+
+    if (!wasFtp) {
         SafeCopy(act.ftpReturnPath, sizeof(act.ftpReturnPath), act.path);
     }
     act.ftpActive = true;
@@ -1815,7 +1827,26 @@ void AmigaUI::ActionConnectFtp(AppState& app) {
     act.cursor = 0;
     SafeCopy(app.statusMsg, sizeof(app.statusMsg), "Connecting to FTP...");
     RenderStatusAndCmd(app);
-    RefreshPanel(app, app.activePanel);
+
+    char err[128] = "";
+    cfg.FormatUri(act.path, sizeof(act.path));
+    if (!ftp::ListDirectory(cfg, act.entries, err, sizeof(err))) {
+        act.ftpActive = wasFtp;
+        SafeCopy(act.ftpHost, sizeof(act.ftpHost), prevHost);
+        act.ftpPort = prevPort;
+        SafeCopy(act.ftpUser, sizeof(act.ftpUser), prevUser);
+        SafeCopy(act.ftpPass, sizeof(act.ftpPass), prevPass);
+        SafeCopy(act.ftpPath, sizeof(act.ftpPath), prevPath);
+        SafeCopy(act.path, sizeof(act.path), prevPanelPath);
+        SafeCopy(app.statusMsg, sizeof(app.statusMsg), err);
+        ShowMessage("FTP Error", err, uri);
+    } else {
+        fs::SortEntries(act);
+        size_t count = act.entries.Size() > 0 ? act.entries.Size() - 1 : 0;
+        snprintf(app.statusMsg, sizeof(app.statusMsg), "FTP: %lu item(s)",
+                 static_cast<unsigned long>(count));
+    }
+    fullRedraw_ = true;
 }
 
 void AmigaUI::ActionCompareDirs(AppState& app) {
@@ -2002,7 +2033,7 @@ void AmigaUI::ActionQuickSearch(AppState& app) {
     PanelState& act = app.Active();
     if (act.entries.Empty()) return;
     char prefix[64] = "";
-    if (!PromptInput("Quick Search (Ctrl+S)", "Jump to name starting with:", prefix, sizeof(prefix))) return;
+    if (!PromptInput("Quick Search (A+S)", "Jump to name starting with:", prefix, sizeof(prefix))) return;
     if (!prefix[0]) return;
     size_t plen = strlen(prefix);
     for (size_t i = 0; i < act.entries.Size(); ++i) {
@@ -2146,10 +2177,79 @@ void AmigaUI::ActionToggleDiskUsage(AppState& app) {
     }
 }
 
-static void CopyProgressUI(const char* currentFile, uint32_t doneBytes, uint32_t, void*) {
-    // Keep it lightweight so Amiga floppy/CPU stays fast
-    (void)currentFile;
-    (void)doneBytes;
+struct ProgressUiCtx {
+    AmigaUI* ui;
+    const char* title;
+    int itemIdx;
+    int itemTotal;
+    bool frameDrawn;
+};
+
+void AmigaUI::ShowProgress(const char* title, const char* fileName, uint32_t doneBytes, uint32_t totalBytes,
+                           int itemIdx, int itemTotal, bool drawFrame) {
+    int cw = 54;
+    int ch = (itemTotal > 1) ? 8 : 6;
+    int cx = (cols_ - cw) / 2;
+    int cy = (rows_ - ch) / 2;
+    if (drawFrame) {
+        DrawBox(cx, cy, cw, ch, PEN_CYAN, PEN_POPUP, title);
+    }
+
+    int innerW = cw - 4;
+    char shortName[64];
+    fs::BaseName(fileName ? fileName : "", shortName, sizeof(shortName));
+    if (!shortName[0]) SafeCopy(shortName, sizeof(shortName), fileName ? fileName : "");
+    DrawTextAt(cx + 2, cy + 2, shortName, innerW, PEN_WHITE, PEN_POPUP);
+
+    // File progress bar
+    int barW = innerW - 22;
+    if (barW < 10) barW = 10;
+    int pct = 0;
+    if (totalBytes > 0) {
+        if (doneBytes >= totalBytes) {
+            pct = 100;
+        } else if (totalBytes > 0x00FFFFFFU) {
+            pct = static_cast<int>(((doneBytes >> 8) * 100U) / (totalBytes >> 8));
+        } else {
+            pct = static_cast<int>((doneBytes * 100U) / totalBytes);
+        }
+        if (pct > 100) pct = 100;
+    }
+    int filled = (totalBytes > 0) ? ((pct * barW) / 100) : 0;
+    if (filled > barW) filled = barW;
+
+    char bar[64];
+    int p = 0;
+    bar[p++] = '[';
+    for (int i = 0; i < barW && p + 2 < static_cast<int>(sizeof(bar)); ++i) {
+        bar[p++] = (i < filled) ? '#' : '-';
+    }
+    bar[p++] = ']';
+    bar[p] = '\0';
+
+    char doneStr[16], totStr[16], info[80];
+    FormatSize(doneBytes, doneStr, sizeof(doneStr));
+    if (totalBytes > 0) {
+        FormatSize(totalBytes, totStr, sizeof(totStr));
+        snprintf(info, sizeof(info), "%s %3d%% %s/%s", bar, pct, doneStr, totStr);
+    } else {
+        snprintf(info, sizeof(info), "%s  %s", bar, doneStr);
+    }
+    DrawTextAt(cx + 2, cy + 4, info, innerW, PEN_YELLOW, PEN_POPUP);
+
+    if (itemTotal > 1) {
+        char itemLine[64];
+        snprintf(itemLine, sizeof(itemLine), "Item %d / %d", itemIdx, itemTotal);
+        DrawTextAt(cx + 2, cy + 6, itemLine, innerW, PEN_CYAN, PEN_POPUP);
+    }
+}
+
+static void CopyProgressUI(const char* currentFile, uint32_t doneBytes, uint32_t totalBytes, void* userData) {
+    ProgressUiCtx* ctx = static_cast<ProgressUiCtx*>(userData);
+    if (!ctx || !ctx->ui) return;
+    ctx->ui->ShowProgress(ctx->title, currentFile, doneBytes, totalBytes,
+                          ctx->itemIdx, ctx->itemTotal, !ctx->frameDrawn);
+    ctx->frameDrawn = true;
 }
 
 void AmigaUI::ActionCopy(AppState& app) {
@@ -2216,19 +2316,54 @@ void AmigaUI::ActionCopy(AppState& app) {
         if (!PromptInput("Copy FTP (F5)", "Destination:", dstDir, sizeof(dstDir))) return;
 
         FtpConfig cfg = MakeFtpConfig(act.ftpActive ? act : inact);
+        if (!act.ftpActive && inact.ftpActive) {
+            FtpConfig parsed;
+            if (ftp::ParseUri(dstDir, parsed)) {
+                SafeCopy(cfg.host, sizeof(cfg.host), parsed.host);
+                cfg.port = parsed.port;
+                if (parsed.user[0]) SafeCopy(cfg.user, sizeof(cfg.user), parsed.user);
+                if (parsed.pass[0]) SafeCopy(cfg.pass, sizeof(cfg.pass), parsed.pass);
+                SafeCopy(cfg.path, sizeof(cfg.path), parsed.path);
+            }
+        }
         char err[128] = "";
         int copied = 0;
+        int skippedDirs = 0;
         int selCount = act.SelectedCount();
+        int totalItems = 0;
+        if (selCount > 0) {
+            for (size_t i = 0; i < act.entries.Size(); ++i) {
+                const FileEntry& fe = act.entries[i];
+                if (fe.selected && !fe.isParent && !fe.isVolume && !fe.isDir) ++totalItems;
+            }
+        } else {
+            const FileEntry* cur = act.CurrentEntry();
+            if (!cur || cur->isParent || cur->isVolume) return;
+            if (cur->isDir) {
+                ShowMessage("FTP Copy", "Directory copy over FTP is not supported yet.", cur->name);
+                return;
+            }
+            totalItems = 1;
+        }
+        ProgressUiCtx pctx{ this, act.ftpActive ? "FTP Download" : "FTP Upload", 0, totalItems, false };
         auto copyOne = [&](const FileEntry& fe) -> bool {
-            if (fe.isParent || fe.isVolume || fe.isDir) return true;
+            if (fe.isParent || fe.isVolume) return true;
+            if (fe.isDir) {
+                ++skippedDirs;
+                return true;
+            }
+            ++pctx.itemIdx;
+            // Show modal immediately before socket connect/PASV handshake
+            ShowProgress(pctx.title, fe.name, 0, fe.size, pctx.itemIdx, pctx.itemTotal, !pctx.frameDrawn);
+            pctx.frameDrawn = true;
             if (act.ftpActive) {
                 char localDst[512];
                 fs::JoinPath(dstDir, fe.name, localDst, sizeof(localDst));
-                if (!ftp::DownloadFile(cfg, fe.name, localDst, err, sizeof(err))) return false;
+                if (!ftp::DownloadFile(cfg, fe.name, localDst, err, sizeof(err), fe.size, CopyProgressUI, &pctx)) return false;
             } else {
                 char localSrc[512];
                 fs::JoinPath(act.path, fe.name, localSrc, sizeof(localSrc));
-                if (!ftp::UploadFile(cfg, localSrc, fe.name, err, sizeof(err))) return false;
+                if (!ftp::UploadFile(cfg, localSrc, fe.name, err, sizeof(err), CopyProgressUI, &pctx)) return false;
             }
             ++copied;
             return true;
@@ -2249,7 +2384,14 @@ void AmigaUI::ActionCopy(AppState& app) {
                 ShowMessage("FTP Copy Error", err, fe->name);
             }
         }
-        if (copied > 0) snprintf(app.statusMsg, sizeof(app.statusMsg), "FTP copied %d file(s).", copied);
+        fullRedraw_ = true;
+        if (copied > 0 && skippedDirs > 0) {
+            snprintf(app.statusMsg, sizeof(app.statusMsg), "FTP copied %d file(s), skipped %d dir(s).", copied, skippedDirs);
+        } else if (copied > 0) {
+            snprintf(app.statusMsg, sizeof(app.statusMsg), "FTP copied %d file(s).", copied);
+        } else if (skippedDirs > 0) {
+            ShowMessage("FTP Copy", "Directory copy over FTP is not supported yet.");
+        }
         RefreshPanel(app, 1 - app.activePanel);
         return;
     }
@@ -2263,18 +2405,21 @@ void AmigaUI::ActionCopy(AppState& app) {
     int copied = 0;
 
     if (selCount > 1) {
+        ProgressUiCtx pctx{ this, "Copy", 0, selCount, false };
         for (size_t i = 0; i < act.entries.Size(); ++i) {
             if (!act.entries[i].selected) continue;
             char src[512], dstFull[512];
             fs::JoinPath(act.path, act.entries[i].name, src, sizeof(src));
             fs::JoinPath(dstInput, act.entries[i].name, dstFull, sizeof(dstFull));
             if (StrCaseCmp(src, dstFull) != 0 && fs::PathExists(dstFull)) {
+                pctx.frameDrawn = false;
                 if (!PromptConfirm("Overwrite?", "Destination already exists:", dstFull)) {
                     act.entries[i].selected = false;
                     continue;
                 }
             }
-            if (!fs::CopyRecursive(src, dstInput, act.entries[i].name, err, sizeof(err), CopyProgressUI, nullptr)) {
+            ++pctx.itemIdx;
+            if (!fs::CopyRecursive(src, dstInput, act.entries[i].name, err, sizeof(err), CopyProgressUI, &pctx)) {
                 ShowMessage("Copy Error", err, act.entries[i].name);
                 break;
             }
@@ -2305,13 +2450,15 @@ void AmigaUI::ActionCopy(AppState& app) {
                 return;
             }
         }
-        if (!fs::CopyRecursive(src, outDir, outName, err, sizeof(err), CopyProgressUI, nullptr)) {
+        ProgressUiCtx pctx{ this, "Copy", 1, 1, false };
+        if (!fs::CopyRecursive(src, outDir, outName, err, sizeof(err), CopyProgressUI, &pctx)) {
             ShowMessage("Copy Error", err, fe->name);
         } else {
             if (selCount == 1) act.entries[selIdx].selected = false;
             copied = 1;
         }
     }
+    fullRedraw_ = true;
 
     if (copied > 0) {
         snprintf(app.statusMsg, sizeof(app.statusMsg), "Copied %d item(s).", copied);
@@ -2373,12 +2520,14 @@ void AmigaUI::ActionMoveOrRename(AppState& app, bool renameOnly) {
     char err[128] = "";
     int moved = 0;
     if (selCount > 1) {
+        ProgressUiCtx pctx{ this, "Move", 0, selCount, false };
         for (size_t i = 0; i < act.entries.Size(); ++i) {
             if (!act.entries[i].selected) continue;
             char src[512], dstFull[512];
             fs::JoinPath(act.path, act.entries[i].name, src, sizeof(src));
             fs::JoinPath(dstInput, act.entries[i].name, dstFull, sizeof(dstFull));
             if (StrCaseCmp(src, dstFull) != 0 && fs::PathExists(dstFull)) {
+                pctx.frameDrawn = false;
                 if (!PromptConfirm("Overwrite?", "Destination already exists:", dstFull)) {
                     act.entries[i].selected = false;
                     continue;
@@ -2388,7 +2537,8 @@ void AmigaUI::ActionMoveOrRename(AppState& app, bool renameOnly) {
                     break;
                 }
             }
-            if (!fs::MoveItem(src, dstInput, act.entries[i].name, err, sizeof(err))) {
+            ++pctx.itemIdx;
+            if (!fs::MoveItem(src, dstInput, act.entries[i].name, err, sizeof(err), CopyProgressUI, &pctx)) {
                 ShowMessage("Move Error", err, act.entries[i].name);
                 break;
             }
@@ -2420,12 +2570,14 @@ void AmigaUI::ActionMoveOrRename(AppState& app, bool renameOnly) {
                 return;
             }
         }
-        if (!fs::MoveItem(src, outDir, outName, err, sizeof(err))) {
+        ProgressUiCtx pctx{ this, "Move", 1, 1, false };
+        if (!fs::MoveItem(src, outDir, outName, err, sizeof(err), CopyProgressUI, &pctx)) {
             ShowMessage("Move Error", err, fe->name);
         } else {
             moved = 1;
         }
     }
+    fullRedraw_ = true;
     if (moved > 0) snprintf(app.statusMsg, sizeof(app.statusMsg), "Moved %d item(s).", moved);
     RefreshPanel(app, 0);
     RefreshPanel(app, 1);
@@ -2528,10 +2680,10 @@ void AmigaUI::ActionTopMenu(AppState& app, int initialMenu) {
         "Sort by Date",
         "Reverse Sort Order",
         "Filter Mask...",
-        "Info Panel (Ctrl+I)",
-        "QuickView (Ctrl+Q)",
+        "Info Panel (A+I)",
+        "QuickView (A+Q)",
         "Show Volumes List",
-        "Rescan Panel (Ctrl+R)"
+        "Rescan Panel (A+R)"
     };
     static const char* const fileItems[] = {
         "View (F3)",
@@ -2549,13 +2701,13 @@ void AmigaUI::ActionTopMenu(AppState& app, int initialMenu) {
     };
     static const char* const cmdItems[] = {
         "User Menu (F2)",
-        "Search Files (Ctrl+F)",
+        "Search Files (A+F)",
         "Compare Directories",
-        "Disk Usage ncdu (Ctrl+Space)",
-        "Connect FTP (Ctrl+K)",
-        "Open AmigaShell (Ctrl+O)",
-        "Directory Hotlist (Ctrl+D)",
-        "Swap Panels (Ctrl+U)",
+        "Disk Usage ncdu (A+Space)",
+        "Connect FTP (A+K)",
+        "Terminal Output (A+O)",
+        "Directory Hotlist (A+D)",
+        "Swap Panels (A+U)",
         "Target = Source",
         "Make Assign..."
     };
@@ -2575,10 +2727,10 @@ void AmigaUI::ActionTopMenu(AppState& app, int initialMenu) {
         "Sort by Date",
         "Reverse Sort Order",
         "Filter Mask...",
-        "Info Panel (Ctrl+I)",
-        "QuickView (Ctrl+Q)",
+        "Info Panel (A+I)",
+        "QuickView (A+Q)",
         "Show Volumes List",
-        "Rescan Panel (Ctrl+R)"
+        "Rescan Panel (A+R)"
     };
 
     struct MenuDef {
@@ -2790,7 +2942,7 @@ void AmigaUI::ExecuteMenuAction(AppState& app, int chosenCat, int chosenItem) {
             case 2: ActionCompareDirs(app); break;
             case 3: ActionToggleDiskUsage(app); break;
             case 4: ActionConnectFtp(app); break;
-            case 5: fs::OpenAmigaShell(app.Active().path); break;
+            case 5: ActionTerminalView(app); break;
             case 6: ActionHotlist(app); break;
             case 7: {
                 char p0[512], p1[512];
@@ -3043,7 +3195,7 @@ void AmigaUI::ActionHotlist(AppState& app) {
     items[1] = "<Volumes & Assigns>";
     for (int i = 0; i < app.hotlistCount; ++i) items[i + 2] = app.hotlist[i];
 
-    int choice = ShowMenuModal("Hotlist & Volumes (Ctrl+D)", items, app.hotlistCount + 2, 1);
+    int choice = ShowMenuModal("Hotlist & Volumes (A+D)", items, app.hotlistCount + 2, 1);
     if (choice < 0) return;
 
     PanelState& act = app.Active();
@@ -3133,6 +3285,166 @@ void AmigaUI::DrawSyntaxLine(int cx, int cy, const char* text, int maxChars, UBY
         seg[segLen] = '\0';
         DrawTextAt(cx + start, cy, seg, segLen, fg, bg);
     }
+}
+
+static const char* const kTermLogPath = "T:mcx_term.log";
+
+void AmigaUI::ActionTerminalView(AppState& app) {
+    fullRedraw_ = true;
+    int bodyRows = rows_ - 2;
+    if (bodyRows < 1) bodyRows = 1;
+
+    char* textBuf = nullptr;
+    size_t textSize = 0;
+    Vec<const char*> lines;
+    Vec<size_t> lineLens;
+
+    auto loadLog = [&]() {
+        lines.Clear();
+        lineLens.Clear();
+        if (textBuf) {
+            free(textBuf);
+            textBuf = nullptr;
+        }
+        textSize = 0;
+
+        BPTR fh = Open(kTermLogPath, MODE_OLDFILE);
+        if (!fh) return;
+        Seek(fh, 0, OFFSET_END);
+        LONG sz = Seek(fh, 0, OFFSET_BEGINNING);
+        if (sz > 0) {
+            // Keep at most last 32 KB for fast display on 68000
+            const LONG kMaxLog = 32768;
+            LONG offset = (sz > kMaxLog) ? (sz - kMaxLog) : 0;
+            LONG toRead = sz - offset;
+            textBuf = static_cast<char*>(malloc(static_cast<size_t>(toRead) + 1));
+            if (textBuf) {
+                if (offset > 0) Seek(fh, offset, OFFSET_BEGINNING);
+                LONG got = Read(fh, textBuf, toRead);
+                if (got > 0) {
+                    textBuf[got] = '\0';
+                    textSize = static_cast<size_t>(got);
+                }
+            }
+        }
+        Close(fh);
+
+        if (!textBuf || textSize == 0) return;
+        size_t i = 0;
+        while (i < textSize) {
+            size_t start = i;
+            size_t col = 0;
+            while (i < textSize && textBuf[i] != '\n' && col < static_cast<size_t>(cols_)) {
+                if (textBuf[i] == '\r') {
+                    ++i;
+                    break;
+                }
+                ++i;
+                ++col;
+            }
+            size_t len = i - start;
+            if (len > 0 && textBuf[start + len - 1] == '\r') --len;
+            lines.PushBack(textBuf + start);
+            lineLens.PushBack(len);
+            if (i < textSize && textBuf[i] == '\n') ++i;
+            else if (i < textSize && textBuf[i] == '\r') {
+                ++i;
+                if (i < textSize && textBuf[i] == '\n') ++i;
+            }
+        }
+    };
+
+    loadLog();
+    int scroll = (static_cast<int>(lines.Size()) > bodyRows)
+                     ? (static_cast<int>(lines.Size()) - bodyRows)
+                     : 0;
+
+    auto draw = [&]() {
+        FillRectChars(0, 0, cols_, 1, PEN_CURSOR);
+        char hdr[80];
+        snprintf(hdr, sizeof(hdr), " Terminal Output  %s  (%lu lines) ",
+                 app.Active().path, static_cast<unsigned long>(lines.Size()));
+        DrawTextAt(0, 0, hdr, cols_, PEN_WHITE, PEN_CURSOR);
+
+        FillRectChars(0, 1, cols_, bodyRows, PEN_BG_BAR);
+        if (lines.Empty()) {
+            DrawTextAt(2, 2, "No command output yet.", cols_ - 4, PEN_MUTED, PEN_BG_BAR);
+            DrawTextAt(2, 4, "Run commands from the bottom prompt, then press A+O to inspect output.",
+                       cols_ - 4, PEN_WHITE, PEN_BG_BAR);
+            DrawTextAt(2, 5, "Press S to open an interactive AmigaShell window.",
+                       cols_ - 4, PEN_GREEN, PEN_BG_BAR);
+        } else {
+            for (int r = 0; r < bodyRows; ++r) {
+                int idx = scroll + r;
+                if (idx >= static_cast<int>(lines.Size())) break;
+                const char* ln = lines[static_cast<size_t>(idx)];
+                size_t len = lineLens[static_cast<size_t>(idx)];
+                char tmp[82];
+                int copyLen = Min<int>(cols_, static_cast<int>(Min<size_t>(sizeof(tmp) - 1, len)));
+                memcpy(tmp, ln, static_cast<size_t>(copyLen));
+                tmp[copyLen] = '\0';
+                UBYTE fg = (strstr(tmp, "> ") != nullptr) ? PEN_GREEN : PEN_WHITE;
+                DrawTextAt(0, 1 + r, tmp, cols_, fg, PEN_BG_BAR);
+            }
+        }
+
+        FillRectChars(0, rows_ - 1, cols_, 1, PEN_CURSOR);
+        DrawTextAt(0, rows_ - 1, " A+O/Esc: Panels  Up/Dn: Scroll  S: Shell  C: Clear ",
+                   cols_, PEN_WHITE, PEN_CURSOR);
+    };
+
+    draw();
+    bool done = false;
+    while (!done) {
+        WaitPort(window_->UserPort);
+        bool dirty = false;
+        struct IntuiMessage* msg;
+        while ((msg = reinterpret_cast<struct IntuiMessage*>(GetMsg(window_->UserPort))) != nullptr) {
+            ULONG cls = msg->Class;
+            UWORD code = msg->Code;
+            UWORD qual = msg->Qualifier;
+            bool ctrl = (qual & (IEQUALIFIER_CONTROL | IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)) != 0;
+            char ch = 0;
+            bool hasCh = (cls == IDCMP_RAWKEY) ? TranslateKey(msg, ch) : false;
+            ReplyMsg(reinterpret_cast<struct Message*>(msg));
+
+            if (cls == IDCMP_CLOSEWINDOW) {
+                done = true;
+                break;
+            }
+            if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
+                char lc = hasCh ? ToLowerChar(ch) : 0;
+                if (code == RAW_ESC || code == RAW_RETURN || code == RAW_ENTER ||
+                    (ctrl && lc == 'o') || (!ctrl && lc == 'q')) {
+                    done = true;
+                    break;
+                } else if (code == RAW_UP) {
+                    if (scroll > 0) { --scroll; dirty = true; }
+                } else if (code == RAW_DOWN) {
+                    if (scroll + bodyRows < static_cast<int>(lines.Size())) { ++scroll; dirty = true; }
+                } else if (code == RAW_LEFT) {
+                    scroll = Max(0, scroll - bodyRows);
+                    dirty = true;
+                } else if (code == RAW_RIGHT) {
+                    int maxS = Max(0, static_cast<int>(lines.Size()) - bodyRows);
+                    scroll = Min(maxS, scroll + bodyRows);
+                    dirty = true;
+                } else if (!ctrl && lc == 's') {
+                    fs::OpenAmigaShell(app.Active().path);
+                    dirty = true;
+                } else if (!ctrl && lc == 'c') {
+                    DeleteFile(kTermLogPath);
+                    loadLog();
+                    scroll = 0;
+                    dirty = true;
+                }
+            }
+        }
+        if (dirty && !done) draw();
+    }
+
+    if (textBuf) free(textBuf);
+    fullRedraw_ = true;
 }
 
 void AmigaUI::RunViewerLoop(const char* path) {
@@ -3305,7 +3617,7 @@ void AmigaUI::RunEditorLoop(const char* path) {
             DrawTextAt(curScreenX, curScreenY, cs, 1, PEN_BG_BAR, PEN_YELLOW);
         }
 
-        DrawTextAt(0, rows_ - 1, " [F2] Save   [F7] Find   [Ctrl+G] Goto Line   [Esc/F10] Exit",
+        DrawTextAt(0, rows_ - 1, " [F2] Save   [F7] Find   [A+G] Goto Line   [Esc/F10] Exit",
                    cols_, PEN_BG_BAR, PEN_CURSOR);
     };
     draw();
@@ -3318,7 +3630,7 @@ void AmigaUI::RunEditorLoop(const char* path) {
             ULONG cls = msg->Class;
             UWORD code = msg->Code;
             UWORD qual = msg->Qualifier;
-            bool ctrl = (qual & IEQUALIFIER_CONTROL) != 0;
+            bool ctrl = (qual & (IEQUALIFIER_CONTROL | IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)) != 0;
             char ch = 0;
             bool hasCh = (cls == IDCMP_RAWKEY) ? TranslateKey(msg, ch) : false;
             ReplyMsg(reinterpret_cast<struct Message*>(msg));
@@ -3349,7 +3661,7 @@ void AmigaUI::RunEditorLoop(const char* path) {
                     draw();
                 } else if (ctrl && hasCh && ToLowerChar(ch) == 'g') {
                     char lbuf[16] = "";
-                    if (PromptInput("Goto Line (Ctrl+G)", "Line number:", lbuf, sizeof(lbuf)) && lbuf[0]) {
+                    if (PromptInput("Goto Line (A+G)", "Line number:", lbuf, sizeof(lbuf)) && lbuf[0]) {
                         int ln = atoi(lbuf);
                         editor_.cursorRow = Clamp(ln - 1, 0, Max(0, static_cast<int>(editor_.lines.Size()) - 1));
                         editor_.cursorCol = 0;
@@ -3923,7 +4235,7 @@ void AmigaUI::Run(AppState& app) {
                     dirty = true;
                 }
             } else if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
-                bool ctrl = (qual & IEQUALIFIER_CONTROL) != 0;
+                bool ctrl = (qual & (IEQUALIFIER_CONTROL | IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)) != 0;
                 bool shift = (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
                 bool alt = (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT)) != 0;
                 bool rAmiga = (qual & IEQUALIFIER_RCOMMAND) != 0;
@@ -4073,7 +4385,7 @@ void AmigaUI::Run(AppState& app) {
                         RefreshPanel(app, 1);
                         dirty = true;
                     } else if (lc == 'o') {
-                        fs::OpenAmigaShell(act.path);
+                        ActionTerminalView(app);
                         dirty = true;
                     } else if (lc == 'r') {
                         RefreshPanel(app, 0);
@@ -4131,8 +4443,10 @@ void AmigaUI::Run(AppState& app) {
                             }
                             app.AddCmdHistory(app.commandLine);
                             char err[128];
-                            if (!fs::RunAmigaCommand(app.commandLine, act.path, err, sizeof(err))) {
+                            if (!fs::RunAmigaCommandToLog(app.commandLine, act.path, kTermLogPath, err, sizeof(err))) {
                                 SafeCopy(app.statusMsg, sizeof(app.statusMsg), err);
+                            } else {
+                                SafeCopy(app.statusMsg, sizeof(app.statusMsg), "Done (A+O: terminal output)");
                             }
                             app.commandLine[0] = '\0';
                             app.cmdCursor = 0;

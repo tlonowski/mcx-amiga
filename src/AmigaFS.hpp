@@ -50,6 +50,8 @@ void SearchFiles(const char* rootPath, const char* nameMask, const char* content
                  Vec<SearchResult>& results, int maxResults = 200);
 
 bool RunAmigaCommand(const char* cmd, const char* currentDir, char* errOut, size_t errSize);
+bool RunAmigaCommandToLog(const char* cmd, const char* currentDir, const char* logPath,
+                          char* errOut, size_t errSize);
 bool OpenAmigaShell(const char* currentDir);
 
 bool ListLhaDirectory(const char* archivePath, const char* subPath,

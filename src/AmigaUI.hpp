@@ -34,6 +34,8 @@ public:
     bool Init(AppState& app, bool wbMode = false);
     void Shutdown();
     void Run(AppState& app);
+    void ShowProgress(const char* title, const char* fileName, uint32_t doneBytes, uint32_t totalBytes,
+                      int itemIdx, int itemTotal, bool drawFrame);
 
 private:
     struct Screen* screen_;
@@ -131,6 +133,7 @@ private:
     void ActionHotlist(AppState& app);
     void ActionSelectMask(AppState& app, bool select);
     void ActionInvertSelection(AppState& app);
+    void ActionTerminalView(AppState& app);
 
     void RunViewerLoop(const char* path);
     void RunEditorLoop(const char* path);

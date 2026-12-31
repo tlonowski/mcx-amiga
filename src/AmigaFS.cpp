@@ -383,7 +383,15 @@ bool CopyFile(const char* srcPath, const char* dstPath, char* errOut, size_t err
         return false;
     }
 
+    uint32_t fileSize = 0;
+    LONG endPos = Seek(inFh, 0, OFFSET_END);
+    if (endPos >= 0) {
+        fileSize = static_cast<uint32_t>(endPos);
+        Seek(inFh, 0, OFFSET_BEGINNING);
+    }
+
     uint32_t totalDone = 0;
+    if (cb) cb(srcPath, 0, fileSize, cbData);
     bool ok = true;
     while (true) {
         LONG bytesRead = Read(inFh, buf, kBufSize);
@@ -401,7 +409,7 @@ bool CopyFile(const char* srcPath, const char* dstPath, char* errOut, size_t err
             break;
         }
         totalDone += static_cast<uint32_t>(bytesWritten);
-        if (cb) cb(srcPath, totalDone, totalDone, cbData);
+        if (cb) cb(srcPath, totalDone, fileSize ? fileSize : totalDone, cbData);
     }
 
     FreeVec(buf);
@@ -721,6 +729,58 @@ bool RunAmigaCommand(const char* cmd, const char* currentDir, char* errOut, size
 
     LONG rc = SystemTagList(cmd, con ? tags : nullptr);
     if (con) Close(con);
+
+    if (dirLock) {
+        CurrentDir(oldDir);
+        UnLock(dirLock);
+    }
+    if (rc < 0) {
+        snprintf(errOut, errSize, "Command failed (%ld)", static_cast<long>(rc));
+        return false;
+    }
+    return true;
+}
+
+bool RunAmigaCommandToLog(const char* cmd, const char* currentDir, const char* logPath,
+                          char* errOut, size_t errSize) {
+    BPTR dirLock = 0;
+    BPTR oldDir = 0;
+    if (currentDir && *currentDir && !IsVolumesView(currentDir)) {
+        dirLock = Lock(currentDir, ACCESS_READ);
+        if (dirLock) oldDir = CurrentDir(dirLock);
+    }
+
+    BPTR outFh = 0;
+    if (logPath && *logPath) {
+        outFh = Open(logPath, MODE_OLDFILE);
+        if (outFh) {
+            Seek(outFh, 0, OFFSET_END);
+        } else {
+            outFh = Open(logPath, MODE_NEWFILE);
+        }
+    }
+
+    if (outFh) {
+        const char* label = (currentDir && *currentDir) ? currentDir : "";
+        char hdr[560];
+        snprintf(hdr, sizeof(hdr), "\n%s> %s\n", label, cmd ? cmd : "");
+        Write(outFh, hdr, static_cast<LONG>(strlen(hdr)));
+    }
+
+    BPTR nilIn = Open("NIL:", MODE_OLDFILE);
+    struct TagItem tags[4];
+    tags[0].ti_Tag = SYS_Input;
+    tags[0].ti_Data = nilIn ? static_cast<ULONG>(nilIn) : 0;
+    tags[1].ti_Tag = SYS_Output;
+    tags[1].ti_Data = outFh ? static_cast<ULONG>(outFh) : 0;
+    tags[2].ti_Tag = SYS_Asynch;
+    tags[2].ti_Data = FALSE;
+    tags[3].ti_Tag = TAG_DONE;
+    tags[3].ti_Data = 0;
+
+    LONG rc = SystemTagList(cmd, (outFh || nilIn) ? tags : nullptr);
+    if (nilIn) Close(nilIn);
+    if (outFh) Close(outFh);
 
     if (dirLock) {
         CurrentDir(oldDir);

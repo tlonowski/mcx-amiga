@@ -1,8 +1,18 @@
 #include "AmigaUI.hpp"
 #include "AmigaFS.hpp"
+#include "AmigaFTP.hpp"
 
-// Ensure sufficient stack even when launched from Workbench or 4KB CLI
+// Note: libnix (-noixemul) ignores __stack, so main() also uses Exec StackSwap().
+extern "C" {
 unsigned long __stack = 32768;
+}
+
+static constexpr ULONG kMinStackSize = 32768;
+static struct StackSwapStruct g_stackSwap;
+static APTR g_stackMem = nullptr;
+static int g_argc = 0;
+static char** g_argv = nullptr;
+static int g_exitCode = 20;
 
 struct IntuitionBase* IntuitionBase = nullptr;
 struct GfxBase* GfxBase = nullptr;
@@ -36,6 +46,7 @@ static bool OpenLibraries() {
 }
 
 static void CloseLibraries() {
+    mcx::ftp::CloseSocketBase();
     if (IconBase) { CloseLibrary(IconBase); IconBase = nullptr; }
     if (GadToolsBase) { CloseLibrary(GadToolsBase); GadToolsBase = nullptr; }
     if (KeymapBase) { CloseLibrary(KeymapBase); KeymapBase = nullptr; }
@@ -90,7 +101,7 @@ static bool CheckWbToolTypes(int argc, char** argv) {
     return false;
 }
 
-int main(int argc, char** argv) {
+static int RunApp(int argc, char** argv) {
     if (!OpenLibraries()) {
         return 20;
     }
@@ -152,4 +163,45 @@ int main(int argc, char** argv) {
     delete app;
     CloseLibraries();
     return 0;
+}
+
+static __attribute__((noinline)) void RunAppTrampoline() {
+    g_exitCode = RunApp(g_argc, g_argv);
+}
+
+int main(int argc, char** argv) {
+    g_argc = argc;
+    g_argv = argv;
+    g_exitCode = 20;
+
+    struct Task* me = FindTask(nullptr);
+    ULONG curSize = 0;
+    if (me && me->tc_SPUpper && me->tc_SPLower) {
+        curSize = static_cast<ULONG>(
+            reinterpret_cast<const uint8_t*>(me->tc_SPUpper) -
+            reinterpret_cast<const uint8_t*>(me->tc_SPLower));
+    }
+
+    if (curSize >= kMinStackSize) {
+        RunAppTrampoline();
+        return g_exitCode;
+    }
+
+    g_stackMem = AllocMem(kMinStackSize, MEMF_PUBLIC);
+    if (!g_stackMem) {
+        RunAppTrampoline();
+        return g_exitCode;
+    }
+
+    g_stackSwap.stk_Lower = g_stackMem;
+    g_stackSwap.stk_Upper = reinterpret_cast<ULONG>(static_cast<uint8_t*>(g_stackMem) + kMinStackSize);
+    g_stackSwap.stk_Pointer = static_cast<uint8_t*>(g_stackMem) + kMinStackSize;
+
+    StackSwap(&g_stackSwap);
+    RunAppTrampoline();
+    StackSwap(&g_stackSwap);
+
+    FreeMem(g_stackMem, kMinStackSize);
+    g_stackMem = nullptr;
+    return g_exitCode;
 }
