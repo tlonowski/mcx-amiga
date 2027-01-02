@@ -4,6 +4,25 @@ Natywny, dwupanelowy menedżer plików dla Amigi (`68000+`, Kickstart 2.04+/3.1)
 
 > Wersja macOS projektu znajduje się w osobnym repozytorium: [`tlonowski/mcx`](https://github.com/tlonowski/mcx).
 
+## Download / Pobierz
+
+**[⬇ Download bootable MCX Amiga ADF](https://github.com/tlonowski/mcx-amiga/releases/latest/download/mcx_amiga.adf)** · [Latest release](https://github.com/tlonowski/mcx-amiga/releases/latest) · [Report an issue](https://github.com/tlonowski/mcx-amiga/issues/new)
+
+## English overview
+
+**MCX Amiga** is a native dual-panel file manager for AmigaOS 2.04+ / 3.x on 68000+ systems, written in C++17 and inspired by Midnight Commander and Total Commander. It runs either on a dedicated 16-colour screen or in a Workbench window.
+
+- AmigaDOS file management, protection flags and volume/assign navigation.
+- LHA/LZH archive browsing and FTP transfers through AmiTCP.
+- File viewers for text, HEX, Amiga icons, ProTracker modules and IFF ILBM images, plus a text editor.
+- Keyboard shortcuts, hotlists and persistent panel settings.
+
+**Quick start:** download `mcx_amiga.adf` and boot it on a compatible Amiga or insert it in an emulator. From Workbench, use the `mcx_wb` icon or run `mcx -wb` to open the windowed mode. Use your own compatible system ROMs and Workbench media when needed.
+
+**Related projects:** [MCX for macOS](https://github.com/tlonowski/mcx) · [Ami the Emu](https://github.com/tlonowski/amiga-emu) (includes MCX Amiga among its bundled utility disks).
+
+---
+
 ## Gotowe obrazy dyskietek (`adf/`)
 
 - `adf/mcx_amiga.adf` — bootowalny obraz dyskietki z `mcx`, `mcx.info` oraz `mcx_wb.info` (tryb okienkowy Workbencha).
@@ -40,11 +59,14 @@ Natywny, dwupanelowy menedżer plików dla Amigi (`68000+`, Kickstart 2.04+/3.1)
 
 ## Kompilacja i obrazy dyskietek ADF
 
-Wymagany cross-kompilator `m68k-amigaos-g++` (`~/opt/amiga`) oraz `xdftool` (`amiga/.venv`):
+Wymagany cross-kompilator `m68k-amigaos-g++` (domyślnie `~/opt/amiga`, można ustawić `PREFIX`) oraz `xdftool` (domyślnie `.venv/bin/xdftool`, można ustawić `XDFTOOL`). Polecenia uruchom w katalogu głównym repozytorium:
 
-```zsh
-cd amiga
+```sh
+git clone https://github.com/tlonowski/mcx-amiga.git
+cd mcx-amiga
+make
+# To create the bootable ADF (requires xdftool):
 make adf
 ```
 
-Polecenie buduje binarkę `build/mcx`, generuje ikony (`mcx.info`, `mcx_wb.info`, `README.txt.info`) i tworzy bootowalny obraz `build/mcx_amiga.adf` (kopiowany też do `/Users/tomasz/AmigaEmu/Floppies/Tools/`).
+Polecenie buduje binarkę `build/mcx`, generuje ikony (`mcx.info`, `mcx_wb.info`, `README.txt.info`) i tworzy bootowalny obraz `build/mcx_amiga.adf`. Obecny Makefile dodatkowo kopiuje gotowy ADF do lokalnego katalogu autora (`/Users/tomasz/AmigaEmu/Floppies/Tools/`); na innym komputerze należy dostosować lub pominąć ostatni krok kopiowania.
